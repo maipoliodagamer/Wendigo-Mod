@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "hollowwendigo",
+  "version": "1.4.0",
+  "name": "Hollow Wendigo",
+  "environment": "*",
+  "entrypoints": {
+    "main": ["dev.hollow.HollowMod"],
+    "client": ["dev.hollow.client.HollowClient"]
+  },
+  "depends": { "fabricloader": ">=0.16.0", "minecraft": "1.21.1", "java": ">=21", "fabric-api": "*" }
+}

@@ -1,0 +1,295 @@
+package dev.hollow;
+
+import java.util.EnumSet;
+import net.minecraft.world.DifficultyInstance;
+import net.minecraft.world.entity.MobSpawnType;
+import net.minecraft.world.entity.SpawnGroupData;
+import net.minecraft.world.level.ServerLevelAccessor;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.block.SnowLayerBlock;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.util.Mth;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.effect.MobEffects;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.ai.navigation.PathNavigation;
+import net.minecraft.world.entity.ai.navigation.WallClimberNavigation;
+import net.minecraft.world.entity.animal.Animal;
+import net.minecraft.world.entity.npc.AbstractVillager;
+import net.minecraft.world.level.GameRules;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.sounds.SoundEvent;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.ai.attributes.AttributeSupplier;
+import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.entity.ai.goal.*;
+import net.minecraft.world.entity.ai.goal.target.NearestAttackableTargetGoal;
+import net.minecraft.world.entity.ai.navigation.GroundPathNavigation;
+import net.minecraft.world.entity.monster.Monster;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.Vec3;
+
+/** Stalks from a distance, freezes when watched, then charges. */
+public class Wendigo extends Monster {
+    private boolean enraged;
+    private int stalkTicks;
+    private int beatCooldown;
+    private boolean crippleReady = true;
+    private ServerPlayer chased;
+    private int chaseTicks;
+    private Vec3 lastPrint = Vec3.ZERO;
+    private boolean leftFoot;
+    private final Haunting haunting = new Haunting(this);
+
+    public Wendigo(EntityType<? extends Wendigo> type, Level level) {
+        super(type, level);
+    }
+
+    public static AttributeSupplier.Builder attributes() {
+        return Monster.createMonsterAttributes()
+                .add(Attributes.MAX_HEALTH, 300)
+                .add(Attributes.ATTACK_DAMAGE, 18)
+                .add(Attributes.ARMOR, 10)
+                .add(Attributes.KNOCKBACK_RESISTANCE, 0.9)
+                .add(Attributes.MOVEMENT_SPEED, 0.32)
+                .add(Attributes.FOLLOW_RANGE, 96)
+                .add(Attributes.STEP_HEIGHT, 1.5)
+                .add(Attributes.SAFE_FALL_DISTANCE, 16);
+    }
+
+    @Override
+    protected void registerGoals() {
+        ((GroundPathNavigation) getNavigation()).setCanOpenDoors(true);
+        goalSelector.addGoal(0, new FloatGoal(this));
+        goalSelector.addGoal(1, new BreakDoorGoal(this, 60, difficulty -> true) {
+            @Override protected int getDoorBreakTime() { return 60; } // vanilla minimum is 240
+        });
+        goalSelector.addGoal(2, new LeapAtTargetGoal(this, 0.5f) {
+            @Override public boolean canUse() { return enraged && super.canUse(); }
+        });
+        goalSelector.addGoal(3, new MeleeAttackGoal(this, 1.4, true) {
+            @Override public boolean canUse() { return enraged && super.canUse(); }
+            @Override public boolean canContinueToUse() { return enraged && super.canContinueToUse(); }
+        });
+        goalSelector.addGoal(4, new StalkGoal());
+        goalSelector.addGoal(5, new WaterAvoidingRandomStrollGoal(this, 0.7));
+        // false: finds players through walls, no need to be seen or provoked
+        targetSelector.addGoal(1, new NearestAttackableTargetGoal<>(this, LivingEntity.class, 10, true, false,
+                prey -> (prey instanceof Animal || prey instanceof AbstractVillager)
+                        && getHealth() < getMaxHealth() * 0.7f && distanceToSqr(prey) < 144));
+        targetSelector.addGoal(2, new NearestAttackableTargetGoal<>(this, Player.class, 10, false, false,
+                player -> !Spawner.isCalm(player)));
+    }
+
+    @Override
+    public boolean removeWhenFarAway(double distanceSquared) {
+        return distanceSquared > 128 * 128;
+    }
+
+    private void enrage() {
+        if (!enraged) {
+            enraged = true;
+            crippleReady = true;
+            playSound(SoundEvents.RAVAGER_ROAR, 2.0f, 0.6f);
+        }
+    }
+
+    @Override
+    public boolean hurt(DamageSource source, float amount) {
+        boolean hit = super.hurt(source, amount);
+        if (hit && source.getEntity() instanceof Player) enrage();
+        return hit;
+    }
+
+    @Override
+    public void aiStep() {
+        super.aiStep();
+        if (level().isClientSide) return;
+        if (tickCount % 20 == 0) heal(2);
+        leaveTracks();
+        LivingEntity target = getTarget();
+        if (enraged && target instanceof ServerPlayer player && chased == null) {
+            chased = player;
+            chaseTicks = 0;
+        }
+        // False safety: escaped, died, or survived a minute, so it goes away for a while
+        if (chased != null && (++chaseTicks > Config.chaseSeconds * 20 || !chased.isAlive()
+                || chased.level() != level() || distanceToSqr(chased) > 40 * 40)) {
+            Spawner.calm(chased);
+            chased = null;
+            discard();
+            return;
+        }
+        // Lost the chase: go back to stalking
+        if (target == null || distanceToSqr(target) > 40 * 40) enraged = false;
+        if (target == null) stalkTicks = 0;
+        if (target instanceof ServerPlayer player) haunt(player);
+        if (tickCount % 20 == 0 && level().getGameRules().getBoolean(GameRules.RULE_MOBGRIEFING)) snuffTorches();
+    }
+
+    @Override
+    public void die(DamageSource source) {
+        if (chased != null) Spawner.calm(chased);
+        super.die(source);
+    }
+
+    /** Hoofprints in snow, alternating left and right. */
+    private void leaveTracks() {
+        if (!onGround() || position().distanceToSqr(lastPrint) < 1.4) return;
+        BlockState feet = level().getBlockState(blockPosition());
+        double y;
+        if (feet.is(Blocks.SNOW)) {
+            y = blockPosition().getY() + feet.getValue(SnowLayerBlock.LAYERS) * 0.125 + 0.01;
+        } else if (level().getBlockState(getOnPos()).is(Blocks.SNOW_BLOCK)) {
+            y = getY() + 0.01;
+        } else {
+            return;
+        }
+        lastPrint = position();
+        leftFoot = !leftFoot;
+        float yaw = yBodyRot * Mth.DEG_TO_RAD;
+        double side = leftFoot ? 0.25 : -0.25;
+        ServerLevel server = (ServerLevel) level();
+        for (ServerPlayer viewer : server.players()) {
+            // count 0 passes the facing angle to the client as the x "speed"
+            server.sendParticles(viewer, HollowMod.HOOFPRINT, true,
+                    getX() + Math.cos(yaw) * side, y, getZ() + Math.sin(yaw) * side,
+                    0, -yaw, 0, 0, 1);
+        }
+    }
+
+    /** Heartbeat, darkness and mimicry, aimed at the player being hunted. */
+    private void haunt(ServerPlayer player) {
+        double distance = distanceTo(player);
+        if (distance < 32 && --beatCooldown <= 0) {
+            beatCooldown = Mth.clamp((int) distance, 8, 32);
+            player.playNotifySound(SoundEvents.WARDEN_HEARTBEAT, SoundSource.HOSTILE, 1.0f, 1.0f);
+        }
+        if (distance < 16 && tickCount % 20 == 0) {
+            player.addEffect(new MobEffectInstance(MobEffects.DARKNESS, 60, 0, false, false), this);
+        }
+        if (!enraged && distance < 40 && random.nextInt(300) == 0) {
+            SoundEvent[] mimic = {SoundEvents.VILLAGER_AMBIENT, SoundEvents.VILLAGER_HURT, SoundEvents.PLAYER_HURT};
+            playSound(mimic[random.nextInt(mimic.length)], 1.5f, 0.9f);
+        }
+    }
+
+    private void snuffTorches() {
+        for (BlockPos pos : BlockPos.betweenClosed(blockPosition().offset(-5, -2, -5), blockPosition().offset(5, 4, 5))) {
+            BlockState state = level().getBlockState(pos);
+            if (state.is(Blocks.TORCH) || state.is(Blocks.WALL_TORCH)
+                    || state.is(Blocks.SOUL_TORCH) || state.is(Blocks.SOUL_WALL_TORCH)) {
+                level().destroyBlock(pos, true, this);
+            }
+        }
+    }
+
+    /** Reappears 24-30 blocks behind the target. */
+    void vanishBehind(LivingEntity target) {
+        Vec3 look = target.getViewVector(1).multiply(1, 0, 1).normalize();
+        for (int attempt = 0; attempt < 8; attempt++) {
+            double back = 24 + random.nextDouble() * 6;
+            double x = target.getX() - look.x * back + random.nextInt(5) - 2;
+            double z = target.getZ() - look.z * back + random.nextInt(5) - 2;
+            if (randomTeleport(x, target.getY() + 8, z, false)) {
+                getNavigation().stop();
+                return;
+            }
+        }
+    }
+
+    @Override
+    public SpawnGroupData finalizeSpawn(ServerLevelAccessor level, DifficultyInstance difficulty,
+            MobSpawnType reason, SpawnGroupData data) {
+        getAttribute(Attributes.MAX_HEALTH).setBaseValue(Config.health);
+        getAttribute(Attributes.ATTACK_DAMAGE).setBaseValue(Config.damage);
+        setHealth(getMaxHealth());
+        return super.finalizeSpawn(level, difficulty, reason, data);
+    }
+
+    // Climbing
+    @Override protected PathNavigation createNavigation(Level level) { return new WallClimberNavigation(this, level); }
+    @Override public boolean onClimbable() { return horizontalCollision; }
+
+    @Override
+    public boolean doHurtTarget(Entity victim) {
+        boolean hit = super.doHurtTarget(victim);
+        if (hit && crippleReady && victim instanceof LivingEntity living) {
+            crippleReady = false;
+            living.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, 80, 1), this);
+            living.addEffect(new MobEffectInstance(MobEffects.WITHER, 80), this);
+        }
+        return hit;
+    }
+
+    @Override
+    public boolean killedEntity(ServerLevel level, LivingEntity victim) {
+        if (victim instanceof Player || victim instanceof Animal || victim instanceof AbstractVillager) heal(80);
+        return super.killedEntity(level, victim);
+    }
+
+    private boolean watchedBy(LivingEntity viewer) {
+        Vec3 toMe = getEyePosition().subtract(viewer.getEyePosition()).normalize();
+        return viewer.getViewVector(1).dot(toMe) > 0.9 && viewer.hasLineOfSight(this);
+    }
+
+    @Override protected SoundEvent getAmbientSound() { return null; } // silent while stalking
+    @Override protected SoundEvent getHurtSound(DamageSource s) { return SoundEvents.RAVAGER_HURT; }
+    @Override protected SoundEvent getDeathSound() { return SoundEvents.RAVAGER_DEATH; }
+    @Override public float getVoicePitch() { return 0.5f; }
+
+    private class StalkGoal extends Goal {
+        private int watchedTicks;
+
+        StalkGoal() { setFlags(EnumSet.of(Flag.MOVE, Flag.LOOK)); }
+
+        @Override public boolean canUse() { return !enraged && getTarget() != null; }
+        @Override public boolean requiresUpdateEveryTick() { return true; }
+
+        @Override
+        public void tick() {
+            LivingEntity target = getTarget();
+            if (target == null) return;
+            getLookControl().setLookAt(target, 30, 30);
+            double distance = distanceTo(target);
+            boolean watched = watchedBy(target);
+            watchedTicks = watched ? watchedTicks + 1 : 0;
+
+            // Lurk outside for up to 90 seconds before breaking in
+            if (target instanceof ServerPlayer player && Haunting.indoorsAtNight(player) && stalkTicks < 1800) {
+                stalkTicks++;
+                haunting.tick(player, watchedTicks);
+                return;
+            }
+
+            boolean prey = !(target instanceof Player);
+            boolean ambush = !watched && distance < 18 && stalkTicks > 100;
+            boolean weakPrey = target.getHealth() <= 8 && distance < 30;
+            if (++stalkTicks > 500 || distance < 9 || prey || ambush || weakPrey) {
+                stalkTicks = 0;
+                enrage();
+                return;
+            }
+            if (watched) {
+                getNavigation().stop(); // freeze and stare
+                if (watchedTicks >= 60) {
+                    watchedTicks = 0;
+                    vanishBehind(target);
+                }
+            } else if (tickCount % 10 == 0) {
+                Vec3 look = target.getViewVector(1).multiply(1, 0, 1).normalize();
+                Vec3 spot = target.position().subtract(look.scale(12));
+                if (!getNavigation().moveTo(spot.x, spot.y, spot.z, 0.9)) {
+                    getNavigation().moveTo(target, 0.9);
+                }
+            }
+        }
+    }
+}

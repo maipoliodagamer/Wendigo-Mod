@@ -1,0 +1,24 @@
+package dev.hollow.client;
+
+import dev.hollow.HollowMod;
+import dev.hollow.Wendigo;
+import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.entity.EntityRendererProvider;
+import net.minecraft.client.renderer.entity.MobRenderer;
+import net.minecraft.client.renderer.entity.layers.EyesLayer;
+import net.minecraft.resources.ResourceLocation;
+
+public class WendigoRenderer extends MobRenderer<Wendigo, WendigoModel> {
+    private static final ResourceLocation SKIN = HollowMod.id("textures/entity/wendigo.png");
+    private static final RenderType EYES = RenderType.eyes(HollowMod.id("textures/entity/wendigo_eyes.png"));
+
+    public WendigoRenderer(EntityRendererProvider.Context context) {
+        super(context, new WendigoModel(context.bakeLayer(WendigoModel.LAYER)), 0.6f);
+        addLayer(new EyesLayer<Wendigo, WendigoModel>(this) {
+            @Override public RenderType renderType() { return EYES; }
+        });
+    }
+
+    @Override
+    public ResourceLocation getTextureLocation(Wendigo entity) { return SKIN; }
+}
