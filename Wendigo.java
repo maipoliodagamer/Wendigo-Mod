@@ -10,6 +10,9 @@ import net.minecraft.world.entity.MobSpawnType;
 import net.minecraft.world.entity.SpawnGroupData;
 import net.minecraft.world.level.ServerLevelAccessor;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.level.block.SnowLayerBlock;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -94,7 +97,6 @@ public class Wendigo extends Monster {
             @Override public boolean canContinueToUse() { return enraged && super.canContinueToUse(); }
         });
         goalSelector.addGoal(4, new StalkGoal());
-        goalSelector.addGoal(5, new HideGoal());
         goalSelector.addGoal(6, new WaterAvoidingRandomStrollGoal(this, 0.7));
         // false: finds players through walls, no need to be seen or provoked
         targetSelector.addGoal(1, new NearestAttackableTargetGoal<>(this, LivingEntity.class, 10, true, false,
@@ -120,7 +122,10 @@ public class Wendigo extends Monster {
     @Override
     public boolean hurt(DamageSource source, float amount) {
         boolean hit = super.hurt(source, amount);
-        if (hit && source.getEntity() instanceof Player) enrage();
+        if (hit && source.getEntity() instanceof Player player) {
+            if (!player.isCreative()) setTarget(player);
+            enrage();
+        }
         return hit;
     }
 
@@ -262,7 +267,7 @@ public class Wendigo extends Monster {
 
     private boolean watchedBy(LivingEntity viewer) {
         Vec3 toMe = getEyePosition().subtract(viewer.getEyePosition()).normalize();
-        return viewer.getViewVector(1).dot(toMe) > 0.9 && viewer.hasLineOfSight(this);
+        return viewer.getViewVector(1).dot(toMe) > 0.5 && viewer.hasLineOfSight(this);
     }
 
     @Override protected SoundEvent getAmbientSound() { return null; } // silent while stalking
@@ -270,77 +275,113 @@ public class Wendigo extends Monster {
     @Override protected SoundEvent getDeathSound() { return SoundEvents.RAVAGER_DEATH; }
     @Override public float getVoicePitch() { return 0.5f; }
 
-    /** No prey: run out of reach and lurk, but never fall too far behind. */
-    private class HideGoal extends Goal {
-        HideGoal() { setFlags(EnumSet.of(Flag.MOVE, Flag.LOOK)); }
-
-        @Override public boolean canUse() { return !enraged && getTarget() == null; }
-        @Override public boolean requiresUpdateEveryTick() { return true; }
-
-        @Override
-        public void tick() {
-            Player player = level().getNearestPlayer(Wendigo.this, 128);
-            if (player == null) return;
-            double distance = distanceTo(player);
-            if (distance > 72) {
-                if (tickCount % 40 == 0) vanishBehind(player);
-            } else if (distance < 40) {
-                if (tickCount % 10 == 0) {
-                    Vec3 away = DefaultRandomPos.getPosAway(Wendigo.this, 16, 7, player.position());
-                    if (away != null) getNavigation().moveTo(away.x, away.y, away.z, 1.4);
-                }
-            } else {
-                getNavigation().stop(); // hidden: watch from afar
-                getLookControl().setLookAt(player, 30, 30);
-            }
-        }
-    }
-
+    /** Watches from cover. Hunts if stared at for 30 seconds, chased, or (rarely) as an ambush. */
     private class StalkGoal extends Goal {
-        private int watchedTicks;
+        private int seenTicks, seenStreak, chasedTicks;
+        private double lastDistance;
 
         StalkGoal() { setFlags(EnumSet.of(Flag.MOVE, Flag.LOOK)); }
 
-        @Override public boolean canUse() { return !enraged && getTarget() != null; }
+        @Override public boolean canUse() { return !enraged; }
         @Override public boolean requiresUpdateEveryTick() { return true; }
 
         @Override
         public void tick() {
             LivingEntity target = getTarget();
-            if (target == null) return;
-            getLookControl().setLookAt(target, 30, 30);
-            double distance = distanceTo(target);
-            boolean watched = watchedBy(target);
-            watchedTicks = watched ? watchedTicks + 1 : 0;
-
-            // Lurk outside for up to 90 seconds before breaking in
-            if (target instanceof ServerPlayer player && Haunting.indoorsAtNight(player) && stalkTicks < 1800) {
-                stalkTicks++;
-                haunting.tick(player, watchedTicks);
+            if (target != null && !(target instanceof Player)) {
+                enrage(); // animals and villagers are just food
                 return;
             }
+            if (!((target != null ? target : level().getNearestPlayer(Wendigo.this, 128))
+                    instanceof ServerPlayer player) || !player.isAlive() || player.isSpectator()) return;
+            double distance = distanceTo(player);
+            boolean seen = watchedBy(player);
+            seenStreak = seen ? seenStreak + 1 : 0;
+            getLookControl().setLookAt(player, 30, 30);
 
-            boolean prey = !(target instanceof Player);
-            boolean ambush = !watched && distance < 18 && stalkTicks > 100;
-            boolean weakPrey = target.getHealth() <= 8 && distance < 30;
-            if (++stalkTicks > 500 || distance < 9 || prey || ambush || weakPrey) {
-                stalkTicks = 0;
-                enrage();
+            if (!player.isCreative() && !Spawner.isCalm(player)) {
+                if (seen) seenTicks++;
+                else if (seenTicks > 0 && tickCount % 4 == 0) seenTicks--;
+                boolean closingIn = seen && distance < 20 && distance < lastDistance - 0.05;
+                chasedTicks = closingIn ? chasedTicks + 1 : Math.max(0, chasedTicks - 1);
+                boolean ambush = ++stalkTicks > 2400 && !seen && distance < 14;
+                if (seenTicks >= 600 || chasedTicks > 30 || (seen && distance < 6) || ambush) {
+                    seenTicks = chasedTicks = stalkTicks = 0;
+                    setTarget(player);
+                    enrage();
+                    return;
+                }
+            }
+            lastDistance = distance;
+
+            if (distance > 72) {
+                if (tickCount % 40 == 0) vanishBehind(player);
                 return;
             }
-            if (watched) {
-                getNavigation().stop(); // freeze and stare
-                if (watchedTicks >= 60) {
-                    watchedTicks = 0;
-                    vanishBehind(target);
-                }
-            } else if (tickCount % 10 == 0) {
-                Vec3 look = target.getViewVector(1).multiply(1, 0, 1).normalize();
-                Vec3 spot = target.position().subtract(look.scale(12));
-                if (!getNavigation().moveTo(spot.x, spot.y, spot.z, 0.9)) {
-                    getNavigation().moveTo(target, 0.9);
-                }
+            if (Haunting.indoorsAtNight(player) && distance < 40 && !Spawner.isCalm(player)) {
+                haunting.tick(player, seenStreak);
+                return;
+            }
+            if (seen && seenStreak < 30) {
+                getNavigation().stop(); // freeze and stare before slipping away
+                return;
+            }
+            if (tickCount % 10 != 0) return;
+            boolean goodSpot = hiddenFrom(player, position()) && distance > 10 && distance < 30;
+            if (goodSpot) {
+                getNavigation().stop();
+                return;
+            }
+            if (!seen && !getNavigation().isDone()) return; // finish the move
+            Vec3 cover = findCover(player);
+            if (cover != null) {
+                getNavigation().moveTo(cover.x, cover.y, cover.z, 1.0);
+            } else if (distance < 20) {
+                Vec3 away = DefaultRandomPos.getPosAway(Wendigo.this, 16, 7, player.position());
+                if (away != null) getNavigation().moveTo(away.x, away.y, away.z, 1.0);
+            } else if (distance > 36) {
+                getNavigation().moveTo(player, 0.9);
             }
         }
+    }
+
+    /** True if blocks hide both the head and chest of a wendigo standing at feet. */
+    private boolean hiddenFrom(Player player, Vec3 feet) {
+        for (double height : new double[] {1.2, 2.6}) {
+            ClipContext ray = new ClipContext(player.getEyePosition(), feet.add(0, height, 0),
+                    ClipContext.Block.VISUAL, ClipContext.Fluid.NONE, this);
+            if (level().clip(ray).getType() == HitResult.Type.MISS) return false;
+        }
+        return true;
+    }
+
+    /** The best hiding place near the player: close to reach, and ideally behind their back. */
+    private Vec3 findCover(Player player) {
+        Vec3 best = null;
+        double bestScore = -1.0e9;
+        Vec3 look = player.getViewVector(1).multiply(1, 0, 1).normalize();
+        for (int i = 0; i < 60; i++) {
+            double angle = random.nextDouble() * Math.PI * 2;
+            double radius = 12 + random.nextDouble() * 16;
+            BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos(
+                    player.getX() + Math.cos(angle) * radius, player.getY() + 8,
+                    player.getZ() + Math.sin(angle) * radius);
+            if (!level().hasChunkAt(pos)) continue;
+            for (int down = 0; down < 16; down++, pos.move(Direction.DOWN)) {
+                if (!level().getBlockState(pos.below()).isFaceSturdy(level(), pos.below(), Direction.UP)) continue;
+                Vec3 spot = Vec3.atBottomCenterOf(pos);
+                if (level().noCollision(getDimensions(getPose()).makeBoundingBox(spot))
+                        && hiddenFrom(player, spot)) {
+                    double behind = -look.dot(spot.subtract(player.position()).normalize());
+                    double score = behind * 12 - Math.sqrt(distanceToSqr(spot));
+                    if (score > bestScore) {
+                        bestScore = score;
+                        best = spot;
+                    }
+                }
+                break;
+            }
+        }
+        return best;
     }
 }

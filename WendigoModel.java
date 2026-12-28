@@ -136,22 +136,22 @@ public class WendigoModel extends HierarchicalModel<Wendigo> {
                 PartPose.offsetAndRotation(0f, 16f, 0f, -0.5f, 0f, 0f));
         PartDefinition right_claw0 = right_fore.addOrReplaceChild("right_claw0", CubeListBuilder.create()
                 .texOffs(176, 21).addBox(-1, 0, -1, 2, 10, 2),
-                PartPose.offsetAndRotation(-2f, 16f, -1f, -0.15f, 0f, 0.36f));
+                PartPose.offsetAndRotation(-2f, 16f, -1f, 0.35f, 0f, 0.36f));
         PartDefinition right_tip0 = right_claw0.addOrReplaceChild("right_tip0", CubeListBuilder.create()
                 .texOffs(210, 37).addBox(0, 0, 0, 1, 6, 1),
-                PartPose.offsetAndRotation(0f, 10f, 0f, -0.8f, 0f, 0f));
+                PartPose.offsetAndRotation(0f, 10f, 0f, 0.8f, 0f, 0f));
         PartDefinition right_claw1 = right_fore.addOrReplaceChild("right_claw1", CubeListBuilder.create()
                 .texOffs(176, 21).addBox(-1, 0, -1, 2, 10, 2),
-                PartPose.offsetAndRotation(0f, 16f, -1f, -0.15f, 0f, 0.0f));
+                PartPose.offsetAndRotation(0f, 16f, -1f, 0.35f, 0f, 0.0f));
         PartDefinition right_tip1 = right_claw1.addOrReplaceChild("right_tip1", CubeListBuilder.create()
                 .texOffs(210, 37).addBox(0, 0, 0, 1, 6, 1),
-                PartPose.offsetAndRotation(0f, 10f, 0f, -0.8f, 0f, 0f));
+                PartPose.offsetAndRotation(0f, 10f, 0f, 0.8f, 0f, 0f));
         PartDefinition right_claw2 = right_fore.addOrReplaceChild("right_claw2", CubeListBuilder.create()
                 .texOffs(176, 21).addBox(-1, 0, -1, 2, 10, 2),
-                PartPose.offsetAndRotation(2f, 16f, -1f, -0.15f, 0f, -0.36f));
+                PartPose.offsetAndRotation(2f, 16f, -1f, 0.35f, 0f, -0.36f));
         PartDefinition right_tip2 = right_claw2.addOrReplaceChild("right_tip2", CubeListBuilder.create()
                 .texOffs(210, 37).addBox(0, 0, 0, 1, 6, 1),
-                PartPose.offsetAndRotation(0f, 10f, 0f, -0.8f, 0f, 0f));
+                PartPose.offsetAndRotation(0f, 10f, 0f, 0.8f, 0f, 0f));
         PartDefinition right_leg = root.addOrReplaceChild("right_leg", CubeListBuilder.create(),
                 PartPose.offsetAndRotation(-3f, 2f, 0f, 0f, 0f, 0f));
         PartDefinition right_thigh = right_leg.addOrReplaceChild("right_thigh", CubeListBuilder.create()
@@ -181,22 +181,22 @@ public class WendigoModel extends HierarchicalModel<Wendigo> {
                 PartPose.offsetAndRotation(0f, 16f, 0f, -0.5f, 0f, 0f));
         PartDefinition left_claw0 = left_fore.addOrReplaceChild("left_claw0", CubeListBuilder.create()
                 .texOffs(176, 21).addBox(-1, 0, -1, 2, 10, 2),
-                PartPose.offsetAndRotation(-2f, 16f, -1f, -0.15f, 0f, 0.36f));
+                PartPose.offsetAndRotation(-2f, 16f, -1f, 0.35f, 0f, 0.36f));
         PartDefinition left_tip0 = left_claw0.addOrReplaceChild("left_tip0", CubeListBuilder.create()
                 .texOffs(210, 37).addBox(0, 0, 0, 1, 6, 1),
-                PartPose.offsetAndRotation(0f, 10f, 0f, -0.8f, 0f, 0f));
+                PartPose.offsetAndRotation(0f, 10f, 0f, 0.8f, 0f, 0f));
         PartDefinition left_claw1 = left_fore.addOrReplaceChild("left_claw1", CubeListBuilder.create()
                 .texOffs(176, 21).addBox(-1, 0, -1, 2, 10, 2),
-                PartPose.offsetAndRotation(0f, 16f, -1f, -0.15f, 0f, 0.0f));
+                PartPose.offsetAndRotation(0f, 16f, -1f, 0.35f, 0f, 0.0f));
         PartDefinition left_tip1 = left_claw1.addOrReplaceChild("left_tip1", CubeListBuilder.create()
                 .texOffs(210, 37).addBox(0, 0, 0, 1, 6, 1),
-                PartPose.offsetAndRotation(0f, 10f, 0f, -0.8f, 0f, 0f));
+                PartPose.offsetAndRotation(0f, 10f, 0f, 0.8f, 0f, 0f));
         PartDefinition left_claw2 = left_fore.addOrReplaceChild("left_claw2", CubeListBuilder.create()
                 .texOffs(176, 21).addBox(-1, 0, -1, 2, 10, 2),
-                PartPose.offsetAndRotation(2f, 16f, -1f, -0.15f, 0f, -0.36f));
+                PartPose.offsetAndRotation(2f, 16f, -1f, 0.35f, 0f, -0.36f));
         PartDefinition left_tip2 = left_claw2.addOrReplaceChild("left_tip2", CubeListBuilder.create()
                 .texOffs(210, 37).addBox(0, 0, 0, 1, 6, 1),
-                PartPose.offsetAndRotation(0f, 10f, 0f, -0.8f, 0f, 0f));
+                PartPose.offsetAndRotation(0f, 10f, 0f, 0.8f, 0f, 0f));
         PartDefinition left_leg = root.addOrReplaceChild("left_leg", CubeListBuilder.create(),
                 PartPose.offsetAndRotation(3f, 2f, 0f, 0f, 0f, 0f));
         PartDefinition left_thigh = left_leg.addOrReplaceChild("left_thigh", CubeListBuilder.create()
