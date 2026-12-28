@@ -151,6 +151,11 @@ public class Wendigo extends Monster {
         if (target == null || distanceToSqr(target) > 40 * 40) enraged = false;
         if (target == null) stalkTicks = 0;
         if (target instanceof ServerPlayer player) haunt(player);
+        if (enraged && target instanceof Player) {
+            if (tickCount % 50 == 0) playSound(SoundEvents.RAVAGER_ROAR, 3.0f, 0.6f);
+        } else if (random.nextInt(200) == 0 && level().getNearestPlayer(this, 40) != null) {
+            mimic();
+        }
         entityData.set(HUNTING, enraged);
         if (tickCount % 20 == 0 && level().getGameRules().getBoolean(GameRules.RULE_MOBGRIEFING)) snuffTorches();
     }
@@ -205,10 +210,14 @@ public class Wendigo extends Monster {
         if (distance < 16 && tickCount % 20 == 0) {
             player.addEffect(new MobEffectInstance(MobEffects.DARKNESS, 60, 0, false, false), this);
         }
-        if (!enraged && distance < 40 && random.nextInt(300) == 0) {
-            SoundEvent[] mimic = {SoundEvents.VILLAGER_AMBIENT, SoundEvents.VILLAGER_HURT, SoundEvents.PLAYER_HURT};
-            playSound(mimic[random.nextInt(mimic.length)], 1.5f, 0.9f);
-        }
+    }
+
+    /** Copies an animal, or now and then a person, to draw players in. */
+    private void mimic() {
+        SoundEvent[] voices = {SoundEvents.COW_AMBIENT, SoundEvents.PIG_AMBIENT, SoundEvents.SHEEP_AMBIENT,
+                SoundEvents.CHICKEN_AMBIENT, SoundEvents.WOLF_HOWL, SoundEvents.FOX_SCREECH,
+                SoundEvents.VILLAGER_AMBIENT, SoundEvents.PLAYER_HURT};
+        playSound(voices[random.nextInt(voices.length)], 1.5f, 0.85f);
     }
 
     private void snuffTorches() {
@@ -322,12 +331,12 @@ public class Wendigo extends Monster {
                 haunting.tick(player, seenStreak);
                 return;
             }
-            if (seen && seenStreak < 30) {
+            if (seen && seenStreak < 12) {
                 getNavigation().stop(); // freeze and stare before slipping away
                 return;
             }
             if (tickCount % 10 != 0) return;
-            boolean goodSpot = hiddenFrom(player, position()) && distance > 10 && distance < 30;
+            boolean goodSpot = hiddenFrom(player, position()) && distance > 8 && distance < 32;
             if (goodSpot) {
                 getNavigation().stop();
                 return;
@@ -335,7 +344,7 @@ public class Wendigo extends Monster {
             if (!seen && !getNavigation().isDone()) return; // finish the move
             Vec3 cover = findCover(player);
             if (cover != null) {
-                getNavigation().moveTo(cover.x, cover.y, cover.z, 1.0);
+                getNavigation().moveTo(cover.x, cover.y, cover.z, seen ? 1.35 : 1.0);
             } else if (distance < 20) {
                 Vec3 away = DefaultRandomPos.getPosAway(Wendigo.this, 16, 7, player.position());
                 if (away != null) getNavigation().moveTo(away.x, away.y, away.z, 1.0);
@@ -355,31 +364,33 @@ public class Wendigo extends Monster {
         return true;
     }
 
-    /** The best hiding place near the player: close to reach, and ideally behind their back. */
+    /** Looks for trunks, walls and ledges, and picks a spot on the far side from the player. */
     private Vec3 findCover(Player player) {
         Vec3 best = null;
         double bestScore = -1.0e9;
         Vec3 look = player.getViewVector(1).multiply(1, 0, 1).normalize();
-        for (int i = 0; i < 60; i++) {
-            double angle = random.nextDouble() * Math.PI * 2;
-            double radius = 12 + random.nextDouble() * 16;
-            BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos(
-                    player.getX() + Math.cos(angle) * radius, player.getY() + 8,
-                    player.getZ() + Math.sin(angle) * radius);
-            if (!level().hasChunkAt(pos)) continue;
-            for (int down = 0; down < 16; down++, pos.move(Direction.DOWN)) {
-                if (!level().getBlockState(pos.below()).isFaceSturdy(level(), pos.below(), Direction.UP)) continue;
-                Vec3 spot = Vec3.atBottomCenterOf(pos);
-                if (level().noCollision(getDimensions(getPose()).makeBoundingBox(spot))
-                        && hiddenFrom(player, spot)) {
+        BlockPos center = player.blockPosition();
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        for (int dx = -26; dx <= 26; dx++) {
+            for (int dz = -26; dz <= 26; dz++) {
+                if (dx * dx + dz * dz < 81 || !level().hasChunkAt(center.offset(dx, 0, dz))) continue;
+                Direction away = Direction.getNearest(dx, 0, dz);
+                for (int dy = -5; dy <= 6; dy++) {
+                    pos.set(center.getX() + dx, center.getY() + dy, center.getZ() + dz);
+                    if (!level().getBlockState(pos).blocksMotion()
+                            || !level().getBlockState(pos.above()).blocksMotion()) continue;
+                    BlockPos feet = pos.relative(away);
+                    if (!level().getBlockState(feet.below()).isFaceSturdy(level(), feet.below(), Direction.UP)) continue;
+                    Vec3 spot = Vec3.atBottomCenterOf(feet);
                     double behind = -look.dot(spot.subtract(player.position()).normalize());
-                    double score = behind * 12 - Math.sqrt(distanceToSqr(spot));
-                    if (score > bestScore) {
+                    double score = behind * 8 - Math.sqrt(distanceToSqr(spot));
+                    if (score <= bestScore) continue;
+                    var box = getDimensions(getPose()).makeBoundingBox(spot);
+                    if (level().noCollision(box) && !level().containsAnyLiquid(box) && hiddenFrom(player, spot)) {
                         bestScore = score;
                         best = spot;
                     }
                 }
-                break;
             }
         }
         return best;
