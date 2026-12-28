@@ -1,6 +1,10 @@
 package dev.hollow;
 
 import java.util.EnumSet;
+import net.minecraft.network.syncher.EntityDataAccessor;
+import net.minecraft.network.syncher.EntityDataSerializers;
+import net.minecraft.network.syncher.SynchedEntityData;
+import net.minecraft.world.entity.ai.util.DefaultRandomPos;
 import net.minecraft.world.DifficultyInstance;
 import net.minecraft.world.entity.MobSpawnType;
 import net.minecraft.world.entity.SpawnGroupData;
@@ -38,6 +42,8 @@ import net.minecraft.world.phys.Vec3;
 
 /** Stalks from a distance, freezes when watched, then charges. */
 public class Wendigo extends Monster {
+    private static final EntityDataAccessor<Boolean> HUNTING =
+            SynchedEntityData.defineId(Wendigo.class, EntityDataSerializers.BOOLEAN);
     private boolean enraged;
     private int stalkTicks;
     private int beatCooldown;
@@ -51,6 +57,15 @@ public class Wendigo extends Monster {
     public Wendigo(EntityType<? extends Wendigo> type, Level level) {
         super(type, level);
     }
+
+    @Override
+    protected void defineSynchedData(SynchedEntityData.Builder builder) {
+        super.defineSynchedData(builder);
+        builder.define(HUNTING, false);
+    }
+
+    /** True while chasing. Synced so the client can draw fog. */
+    public boolean isHunting() { return entityData.get(HUNTING); }
 
     public static AttributeSupplier.Builder attributes() {
         return Monster.createMonsterAttributes()
@@ -79,7 +94,8 @@ public class Wendigo extends Monster {
             @Override public boolean canContinueToUse() { return enraged && super.canContinueToUse(); }
         });
         goalSelector.addGoal(4, new StalkGoal());
-        goalSelector.addGoal(5, new WaterAvoidingRandomStrollGoal(this, 0.7));
+        goalSelector.addGoal(5, new HideGoal());
+        goalSelector.addGoal(6, new WaterAvoidingRandomStrollGoal(this, 0.7));
         // false: finds players through walls, no need to be seen or provoked
         targetSelector.addGoal(1, new NearestAttackableTargetGoal<>(this, LivingEntity.class, 10, true, false,
                 prey -> (prey instanceof Animal || prey instanceof AbstractVillager)
@@ -124,14 +140,23 @@ public class Wendigo extends Monster {
                 || chased.level() != level() || distanceToSqr(chased) > 40 * 40)) {
             Spawner.calm(chased);
             chased = null;
-            discard();
-            return;
+            retreat();
         }
         // Lost the chase: go back to stalking
         if (target == null || distanceToSqr(target) > 40 * 40) enraged = false;
         if (target == null) stalkTicks = 0;
         if (target instanceof ServerPlayer player) haunt(player);
+        entityData.set(HUNTING, enraged);
         if (tickCount % 20 == 0 && level().getGameRules().getBoolean(GameRules.RULE_MOBGRIEFING)) snuffTorches();
+    }
+
+    /** Drops the hunt but stays in the world. */
+    private void retreat() {
+        targetSelector.getAvailableGoals().forEach(goal -> goal.stop());
+        setTarget(null);
+        enraged = false;
+        stalkTicks = 0;
+        getNavigation().stop();
     }
 
     @Override
@@ -244,6 +269,32 @@ public class Wendigo extends Monster {
     @Override protected SoundEvent getHurtSound(DamageSource s) { return SoundEvents.RAVAGER_HURT; }
     @Override protected SoundEvent getDeathSound() { return SoundEvents.RAVAGER_DEATH; }
     @Override public float getVoicePitch() { return 0.5f; }
+
+    /** No prey: run out of reach and lurk, but never fall too far behind. */
+    private class HideGoal extends Goal {
+        HideGoal() { setFlags(EnumSet.of(Flag.MOVE, Flag.LOOK)); }
+
+        @Override public boolean canUse() { return !enraged && getTarget() == null; }
+        @Override public boolean requiresUpdateEveryTick() { return true; }
+
+        @Override
+        public void tick() {
+            Player player = level().getNearestPlayer(Wendigo.this, 128);
+            if (player == null) return;
+            double distance = distanceTo(player);
+            if (distance > 72) {
+                if (tickCount % 40 == 0) vanishBehind(player);
+            } else if (distance < 40) {
+                if (tickCount % 10 == 0) {
+                    Vec3 away = DefaultRandomPos.getPosAway(Wendigo.this, 16, 7, player.position());
+                    if (away != null) getNavigation().moveTo(away.x, away.y, away.z, 1.4);
+                }
+            } else {
+                getNavigation().stop(); // hidden: watch from afar
+                getLookControl().setLookAt(player, 30, 30);
+            }
+        }
+    }
 
     private class StalkGoal extends Goal {
         private int watchedTicks;
