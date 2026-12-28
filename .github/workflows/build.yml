@@ -21,6 +21,8 @@ jobs:
           cp wendigo.png wendigo_eyes.png $A/textures/entity/
           cp hoofprint.png $A/textures/particle/
           cp wendigo.json $D/
+          mkdir -p $J/mixin && cp FogMixin.java $J/mixin/
+          cp hollowwendigo.mixins.json $R/
       - uses: actions/setup-java@v5
         with: { distribution: temurin, java-version: 21 }
       - uses: gradle/actions/setup-gradle@v4
