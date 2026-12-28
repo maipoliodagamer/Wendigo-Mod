@@ -26,7 +26,7 @@ public class HollowMod implements ModInitializer {
         Config.load();
         WENDIGO = Registry.register(BuiltInRegistries.ENTITY_TYPE, id("wendigo"),
                 EntityType.Builder.of(Wendigo::new, MobCategory.MONSTER)
-                        .sized(0.9f, 2.6f).clientTrackingRange(10).build("wendigo"));
+                        .sized(0.9f, 2.9f).clientTrackingRange(10).build("wendigo"));
         FabricDefaultAttributeRegistry.register(WENDIGO, Wendigo.attributes());
 
         Item egg = Registry.register(BuiltInRegistries.ITEM, id("wendigo_spawn_egg"),
